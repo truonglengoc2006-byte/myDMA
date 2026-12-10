@@ -9,13 +9,20 @@
  *  - Neu CubeMX da sinh DMA2_Stream1/2/3_IRQHandler thi xoa de khong trung ham.
  *  - Bien static trong file nay nam o SRAM thuong (khong phai CCM), DMA truy cap duoc.
  *  - printf() can duoc chuyen huong ra USART (CH340G) bang _write().
- *  - Chua chay thu tren board.
+ *  - Ban v2: quet nhieu kich thuoc (64 B ... 16 KB), moi kich thuoc do REPS lan va lay
+ *    gia tri NHO NHAT (it bi ngat/task khac chen vao nhat), in thanh bang.
+ *  - Khong dung printf so thuc (newlib-nano khong in duoc float): tinh so nguyen.
  */
 #include "myDMA.h"
 #include <stdio.h>
 #include <string.h>
 
-#define BUF_BYTES  4096U
+#define BUF_BYTES  16384U     /* kich thuoc lon nhat can do */
+#define REPS       20U        /* so lan do moi kich thuoc cho M2M va CPU */
+#define CPU_MHZ    168U       /* HCLK, dung de doi chu ky -> micro giay */
+
+static const uint32_t k_sizes[] = { 64U, 256U, 1024U, 4096U, 16384U };
+#define N_SIZES   (sizeof(k_sizes) / sizeof(k_sizes[0]))
 
 static uint8_t g_src[BUF_BYTES] __attribute__((aligned(4)));
 static uint8_t g_dst[BUF_BYTES] __attribute__((aligned(4)));
@@ -86,11 +93,70 @@ static myDMA_Status_t spi1_dma_xfer(const uint8_t *tx, uint8_t *rx, uint32_t n)
     return st;
 }
 
+
+/* Vong lap sao chep tung tu 32 bit (CPU, khong dung memcpy cua thu vien) */
+static void cpu_copy32(uint32_t *dst, const uint32_t *src, uint32_t bytes)
+{
+    uint32_t n = bytes / 4U, i;
+    for (i = 0U; i < n; i++) { dst[i] = src[i]; }
+}
+
+/* In so x100 dang "a.bc" khong dung float */
+static void print_x100(uint32_t v100)
+{
+    printf("%lu.%02lu", (unsigned long)(v100 / 100U), (unsigned long)(v100 % 100U));
+}
+
+/* Do 1 kich thuoc; tra ve 1 neu moi phep deu dung du lieu */
+static int measure_size(uint32_t n)
+{
+    uint32_t r, t0, t;
+    uint32_t dma_min = 0xFFFFFFFFU, cpy_min = 0xFFFFFFFFU, w32_min = 0xFFFFFFFFU;
+    int ok = 1;
+    myDMA_Status_t st = MYDMA_OK, st_spi;
+    uint32_t spi_cyc;
+
+    for (r = 0U; r < REPS; r++) {
+        memset(g_dst, 0, n);
+        t0 = dwt_now();
+        st = myDMA_Copy(&g_m2m, g_dst, g_src, n, 100U);
+        t = dwt_now() - t0;
+        if (st != MYDMA_OK || memcmp(g_dst, g_src, n) != 0) { ok = 0; }
+        if (t < dma_min) { dma_min = t; }
+
+        memset(g_dst, 0, n);
+        t0 = dwt_now();
+        memcpy(g_dst, g_src, n);
+        t = dwt_now() - t0;
+        if (t < cpy_min) { cpy_min = t; }
+
+        memset(g_dst, 0, n);
+        t0 = dwt_now();
+        cpu_copy32((uint32_t *)g_dst, (const uint32_t *)g_src, n);
+        t = dwt_now() - t0;
+        if (memcmp(g_dst, g_src, n) != 0) { ok = 0; }
+        if (t < w32_min) { w32_min = t; }
+    }
+
+    /* SPI1 DMA noi vong: do 1 lan (thoi gian chu yeu do toc do SPI, ~5.25 Mbit/s) */
+    memset(g_rx, 0, n);
+    t0 = dwt_now();
+    st_spi = spi1_dma_xfer(g_src, g_rx, n);
+    spi_cyc = dwt_now() - t0;
+    if (st_spi != MYDMA_OK || memcmp(g_rx, g_src, n) != 0) { ok = 0; }
+
+    printf("%6lu | %7lu | %7lu | %7lu | x", (unsigned long)n,
+           (unsigned long)dma_min, (unsigned long)cpy_min, (unsigned long)w32_min);
+    print_x100((cpy_min * 100U) / dma_min);
+    printf(" | %8lu | %s\r\n", (unsigned long)(spi_cyc / CPU_MHZ), ok ? "OK" : "LOI");
+    return ok;
+}
+
 /* ---------------- Task demo ---------------- */
 void myDMA_DemoTask(void *arg)
 {
     myDMA_Config_t c;
-    uint32_t t0, t_dma, t_cpy, i;
+    uint32_t i;
     myDMA_Status_t st;
     (void)arg;
 
@@ -120,26 +186,18 @@ void myDMA_DemoTask(void *arg)
     for (i = 0U; i < BUF_BYTES; i++) { g_src[i] = (uint8_t)(i * 7U + 3U); }
 
     for (;;) {
-        /* 1) M2M: DMA so voi memcpy */
-        memset(g_dst, 0, sizeof(g_dst));
-        t0 = dwt_now();
-        st = myDMA_Copy(&g_m2m, g_dst, g_src, BUF_BYTES, 100U);
-        t_dma = dwt_now() - t0;
-        printf("M2M: st=%d dung=%d chu ky=%lu\r\n", (int)st,
-               (int)(memcmp(g_dst, g_src, BUF_BYTES) == 0), (unsigned long)t_dma);
+        uint32_t k;
+        int all_ok = 1;
 
-        memset(g_dst, 0, sizeof(g_dst));
-        t0 = dwt_now();
-        memcpy(g_dst, g_src, BUF_BYTES);
-        t_cpy = dwt_now() - t0;
-        printf("memcpy: chu ky=%lu\r\n", (unsigned long)t_cpy);
+        printf("\r\n=== myDMA: do M2M va SPI loopback (min cua %lu lan, HCLK %lu MHz) ===\r\n",
+               (unsigned long)REPS, (unsigned long)CPU_MHZ);
+        printf("  byte | DMA(cy) | memcpy  | loop32  | memcpy/DMA | SPI(us)  | kq\r\n");
 
-        /* 2) SPI1 DMA noi vong (can noi PA7 voi PA6) */
-        memset(g_rx, 0, sizeof(g_rx));
-        st = spi1_dma_xfer(g_src, g_rx, BUF_BYTES);
-        printf("SPI loopback: st=%d dung=%d\r\n", (int)st,
-               (int)(memcmp(g_rx, g_src, BUF_BYTES) == 0));
+        for (k = 0U; k < N_SIZES; k++) {
+            if (!measure_size(k_sizes[k])) { all_ok = 0; }
+        }
+        printf("TONG KET: %s\r\n", all_ok ? "TAT CA DUNG" : "CO LOI");
 
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
