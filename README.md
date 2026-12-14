@@ -22,7 +22,7 @@
 - Kiểm tra địa chỉ: từ chối vùng CCM (DMA không truy cập được) và đích là flash.
 - Có hết giờ (`ERR_TIMEOUT`), hủy giao dịch (`myDMA_Abort`), và kiểu callback không chặn.
 
-Phạm vi: DMA trong SRAM nội của chip (không dùng RAM ngoài). Phần AI / cảm biến rung trong tên đề tài ban đầu **chưa được thực hiện**.
+Phạm vi: DMA trong SRAM nội của chip (không dùng RAM ngoài).
 
 ## Phần cứng
 
@@ -148,7 +148,6 @@ DO BEN: vong 171 | 942 s | vong loi 0 | heap trong 9416 B (min 7992 B) | stack t
 - Chưa đo mức tải CPU được giải phóng trong lúc DMA chạy.
 - Chia khối khi vượt 65535 phần tử và lỗi truyền thật (cờ TE) chỉ được kiểm tra bằng bài test trên máy tính (thanh ghi giả), vì board không đủ RAM trống và thư viện đã chặn địa chỉ sai từ trước.
 - Chưa chạy liên tục hàng giờ.
-- Phần AI / cảm biến rung chưa thực hiện.
 
 ## Tài liệu tham khảo
 
