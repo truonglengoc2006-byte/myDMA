@@ -12,7 +12,10 @@
  *  - CCM RAM (0x10000000) khong truy cap duoc bang DMA.
  *  - Muc uu tien ngat phai >= configMAX_SYSCALL_INTERRUPT_PRIORITY (so lon hon = thap hon).
  *
- * Chua duoc chay thu tren board: moi chi kiem tra cu phap tren may tinh.
+ * Da chay thu tren board DevEBox STM32F407VET6 (xem app_example.c): copy M2M va
+ *   SPI1 DMA noi vong deu dung du lieu; 15 kiem thu duong loi (het gio, Abort,
+ *   hai task tranh nhau, callback, tu choi CCM, ERR_BUSY, DeInit/Init, ngoai vi
+ *   het gio, DMA song song) deu dat.
  */
 #ifndef MYDMA_H
 #define MYDMA_H
